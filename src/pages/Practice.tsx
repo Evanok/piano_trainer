@@ -631,7 +631,14 @@ export function Practice({
     if (!osmd) {
       return
     }
-    synth.play(extractTimedNotes(osmd, activeBounds, handModeRef.current), () => setIsPreviewPlaying(false))
+    // At the practice tempo (the one auto-scroll and the metronome share,
+    // percentage buttons included), not the score's own marking: hearing a
+    // passage at the speed it is about to be played is the point. The bpm
+    // counts the meter's unit, the synth counts quarters.
+    const quarterBpm = (metronome.settings.bpm * 4) / (metronome.meter?.denominator ?? DEFAULT_BEAT_UNIT)
+    synth.play(extractTimedNotes(osmd, activeBounds, handModeRef.current, quarterBpm), () =>
+      setIsPreviewPlaying(false),
+    )
     setIsPreviewPlaying(true)
   }
 

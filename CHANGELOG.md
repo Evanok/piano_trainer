@@ -6,6 +6,10 @@ from `git log` (one line per change; the commits have the details).
 
 Add new entries at the top: `## <Title> (YYYY-MM-DD)`.
 
+## Play follows the practice tempo (2026-11-28)
+
+- The Play preview used the score's own tempo markings and ignored the practice tempo, so picking 50% under auto-scroll still played the passage at full speed. It now plays the opening tempo at the tempo shared by auto-scroll and the metronome (percentage buttons included), and scales any later tempo change by the same ratio (`buildTimeline`'s `openingQuarterBpm`). The bpm counts the meter's unit (eighths in 6/8) and is converted to quarters for the synth.
+
 ## Every screen has an address, a reload stays on the score (2026-11-28)
 
 - The address bar now names the screen (`#/scores/<id>`, `#/scores`, `#/exercises`, `#/exercises/chords`, `#/stats`, ...), so reloading the page reopens the score being practised instead of going back to Home, and back/forward reopen a score that is no longer loaded. Still no router: `engine/appRoute.ts` only translates `App`'s screen to and from the hash.

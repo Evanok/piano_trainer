@@ -64,4 +64,18 @@ describe('buildTimeline', () => {
 
     expect(buildTimeline(steps)).toEqual([{ pitches: [60], startSeconds: 0, durationSeconds: 0.5 }])
   })
+
+  it('plays the opening tempo at the practice tempo, scaling later changes with it', () => {
+    const steps: RawTimelineStep[] = [
+      { pitches: [60], timestampWholeNotes: 0, lengthWholeNotes: 0.25, bpm: 120 },
+      { pitches: [62], timestampWholeNotes: 0.25, lengthWholeNotes: 0.25, bpm: 60 },
+      { pitches: [64], timestampWholeNotes: 0.5, lengthWholeNotes: 0.25, bpm: 60 },
+    ]
+    // Half speed: 120 becomes 60, the later 60 becomes 30.
+    expect(buildTimeline(steps, 60, 120)).toEqual([
+      { pitches: [60], startSeconds: 0, durationSeconds: 1 },
+      { pitches: [62], startSeconds: 1, durationSeconds: 2 },
+      { pitches: [64], startSeconds: 3, durationSeconds: 2 },
+    ])
+  })
 })
