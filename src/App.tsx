@@ -35,6 +35,8 @@ import type { ReadingQuizSettings } from './types/reading'
 import type { NoteSequenceSettings } from './types/sequence'
 import type { SessionSource, SessionStats } from './types/session'
 import { DEFAULT_BROWSE_STATE, type CatalogBrowseState, type CatalogEntry } from './types/catalog'
+import { parseRouteHash, routeHash, type AppRoute } from './engine/appRoute'
+import { downloadScoreFile, fetchScoreEntry } from './api/catalog'
 import type {
   ExerciseKind,
   ExerciseRequest,
@@ -43,6 +45,23 @@ import type {
   PolyrhythmSettings,
   TrainingExerciseSettings,
 } from './types/training'
+
+// Where a screen lives in the address bar. Practice and the End screen are at
+// their score's address; a generated exercise or an unsaved upload cannot be
+// rebuilt from one, so they point at the screen they were started from.
+function routeOf(screen: Screen, source: SessionSource | null): AppRoute {
+  if (screen === 'practice' || screen === 'end') {
+    if (source?.kind === 'score') {
+      return source.catalogId ? { screen: 'score', scoreId: source.catalogId } : { screen: 'score-library' }
+    }
+    return { screen: 'exercise-setup' }
+  }
+  return { screen }
+}
+
+function addressOf(route: AppRoute): string {
+  return `${location.pathname}${location.search}${routeHash(route)}`
+}
 
 type Screen =
   | 'home'
@@ -165,7 +184,14 @@ function App() {
   // Only the owner is ever told the guest token, and only when the server has a
   // guest password configured -- null means there is no link to hand out.
   const [guestToken, setGuestToken] = useState<string | null>(null)
-  const [screen, setScreen] = useState<Screen>('home')
+  // The address the page was opened at decides the first screen, so a reload
+  // stays where the player was. A score's address is opened once the auth
+  // gate is known (`pendingScoreId`), since its file needs the token.
+  const [initialRoute] = useState<AppRoute>(() => parseRouteHash(location.hash))
+  const [screen, setScreen] = useState<Screen>(() => (initialRoute.screen === 'score' ? 'home' : initialRoute.screen))
+  const [pendingScoreId, setPendingScoreId] = useState<string | null>(() =>
+    initialRoute.screen === 'score' ? initialRoute.scoreId : null,
+  )
   // Tracks the screen we already have a browser-history entry for. Lets the
   // effect below tell "screen changed via a fresh navigation" apart from
   // "screen already matches the current history entry" -- the latter covers
@@ -175,7 +201,11 @@ function App() {
   // per effect invocation), which is what keeps this correct under
   // StrictMode's deliberate double-invoke of effects on mount (main.tsx) --
   // both invocations compare against the same untouched initial value.
-  const lastHistoryScreenRef = useRef(screen)
+  const lastHistoryScreenRef = useRef<Screen | null>(initialRoute.screen === 'score' ? null : screen)
+  // Set when the next screen change must replace the current history entry
+  // instead of pushing one: opening the score an address named, which is
+  // that same entry.
+  const replaceHistoryRef = useRef(false)
   const [scoreFile, setScoreFile] = useState<File | null>(null)
   // Owned here (not inside ScoreLibrary) so it survives that component
   // unmounting when navigating away and back -- otherwise browsing the
@@ -311,15 +341,34 @@ function App() {
     return subscribeAuthRequired(() => setAuthGate('locked'))
   }, [refreshAuthGate])
 
+  // The catalog score currently open, read by the popstate listener below
+  // (registered once, so it cannot read the state directly).
+  const openScoreIdRef = useRef<string | null>(null)
+  openScoreIdRef.current = sessionSource?.kind === 'score' ? sessionSource.catalogId : null
+
   // Establishes the base history entry for the app's current screen (so the
   // very first back-press has something defined to land on) and listens for
   // the user actually using the browser's back/forward buttons -- without
   // this, the whole app sits in one single history entry and back/forward
   // leaves the app instead of moving between screens.
   useEffect(() => {
-    history.replaceState({ screen }, '', location.href)
+    if (pendingScoreId === null) {
+      history.replaceState({ screen }, '', addressOf(routeOf(screen, sessionSource)))
+    }
     const onPopState = (event: PopStateEvent) => {
-      const nextScreen = (event.state as { screen?: Screen } | null)?.screen ?? 'home'
+      const stateScreen = (event.state as { screen?: Screen } | null)?.screen ?? null
+      const route = parseRouteHash(location.hash)
+      // An entry naming a score that is no longer loaded (or an address typed
+      // in by hand) opens it again rather than landing on an empty screen.
+      if (
+        route.screen === 'score' &&
+        (stateScreen === null ||
+          ((stateScreen === 'practice' || stateScreen === 'end') && openScoreIdRef.current !== route.scoreId))
+      ) {
+        setPendingScoreId(route.scoreId)
+        return
+      }
+      const nextScreen = stateScreen ?? (route.screen === 'score' ? 'home' : route.screen)
       // Set before setScreen so the effect below sees them already in sync
       // on its next run and skips re-pushing what the browser just
       // navigated to.
@@ -333,14 +382,20 @@ function App() {
 
   // Every *forward* screen change (any of the existing setScreen(...) call
   // sites below, all unmodified) gets its own history entry, pushed here in
-  // one place rather than at each call site.
+  // one place rather than at each call site, at the screen's own address.
   useEffect(() => {
-    if (lastHistoryScreenRef.current === screen) {
+    if (pendingScoreId !== null || lastHistoryScreenRef.current === screen) {
       return
     }
     lastHistoryScreenRef.current = screen
-    history.pushState({ screen }, '', location.href)
-  }, [screen])
+    const address = addressOf(routeOf(screen, sessionSource))
+    if (replaceHistoryRef.current) {
+      replaceHistoryRef.current = false
+      history.replaceState({ screen }, '', address)
+    } else {
+      history.pushState({ screen }, '', address)
+    }
+  }, [screen, sessionSource, pendingScoreId])
 
   // Safety net: only Practice ever plays a backing track, so any screen other
   // than practice should never have one running. A normal unmount already
@@ -385,6 +440,38 @@ function App() {
     },
     [handleFileLoaded],
   )
+
+  // Opens the score an address named (a reload, back/forward onto it), once
+  // the auth gate says requests can go out. A score that cannot be opened
+  // (deleted, offline) falls back to the catalog.
+  useEffect(() => {
+    if (pendingScoreId === null || authGate !== 'open') {
+      return
+    }
+    let cancelled = false
+    const finish = () => {
+      replaceHistoryRef.current = true
+      lastHistoryScreenRef.current = null
+      setPendingScoreId(null)
+    }
+    fetchScoreEntry(pendingScoreId)
+      .then(async (entry) => {
+        const file = await downloadScoreFile(entry)
+        if (!cancelled) {
+          finish()
+          handleScoreLoaded(file, entry)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          finish()
+          setScreen('score-library')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [pendingScoreId, authGate, handleScoreLoaded])
 
   const startExercise = useCallback(
     (request: ExerciseRequest, assistMode: KeyboardAssistMode, backingTrackEnabled: boolean) => {
@@ -530,6 +617,10 @@ function App() {
 
   if (authGate === 'locked') {
     return <Login onAuthenticated={() => void refreshAuthGate()} />
+  }
+
+  if (pendingScoreId !== null) {
+    return <div className="grid min-h-screen place-items-center text-sm text-gray-500">Opening the score...</div>
   }
 
   if (screen === 'exercise-setup') {

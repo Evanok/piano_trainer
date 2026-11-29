@@ -6,6 +6,12 @@ from `git log` (one line per change; the commits have the details).
 
 Add new entries at the top: `## <Title> (YYYY-MM-DD)`.
 
+## Every screen has an address, a reload stays on the score (2026-11-28)
+
+- The address bar now names the screen (`#/scores/<id>`, `#/scores`, `#/exercises`, `#/exercises/chords`, `#/stats`, ...), so reloading the page reopens the score being practised instead of going back to Home, and back/forward reopen a score that is no longer loaded. Still no router: `engine/appRoute.ts` only translates `App`'s screen to and from the hash.
+- New `GET /api/scores/:id` (one entry's metadata, allowed for guests) so a score can be reopened from its id alone.
+- A generated exercise and an unsaved upload cannot be rebuilt from an address, so their practice screen points at the exercise setup or the catalog.
+
 ## Scroll layout refits to the room it has, playhead and cursor fixes (2026-11-28)
 
 - Showing or hiding the virtual keyboard (or rotating the phone) now re-centres the scrolling score and redraws it at the zoom that fits the new height (`ResizeObserver` in `PianoScore`, `refitScroll`). It used to stay at the size and position fitted at load. A redraw only happens past a 3% zoom change, since it costs up to a second on a phone.
