@@ -9,6 +9,7 @@ Add new entries at the top: `## <Title> (YYYY-MM-DD)`.
 ## Tempo mode removed (2026-11-28)
 
 - The auto-scroll (tempo mode) is gone: none of its three versions was usable in practice. Removed: the Auto-scroll control and its Start/Stop, the timing judge (`TempoEngine`), the playhead and the time-proportional layout (`playhead.ts`, `timelineLayout.ts`, `timelineOsmd.ts`), their hooks in `PianoScore` (`stepTo`, `markEvent`, `followTime`, `setTimeline`), the Rhythm card on the End screen and `tempo` on session records (old records keep the field on disk, it is ignored), and the metronome's run grid (anchoring and muting windows).
+- The mode and hand selects drop their focus once changed. After picking a mode with the mouse, the focused select swallowed the `o`/`k` dev keys (and Space or Enter), so the score did not move.
 - Kept: the metronome, the tempo read from the score with its 50 to 100% buttons, Play at that tempo with its volume, the resize refit, the screen addresses, and OSMD 2.3.1. The `o`/`k` dev keys are back to Wait Mode only.
 
 ## Play follows the practice tempo (2026-11-28)

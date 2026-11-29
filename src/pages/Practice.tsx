@@ -1206,7 +1206,11 @@ export function Practice({
           <PlaybackVolumeControl compact volume={playbackVolume} onVolumeChange={handlePlaybackVolumeChange} />
           <select
             value={pendingSelection.mode ?? practiceMode}
-            onChange={(e) => handleSelectPracticeMode(e.target.value as PracticeMode)}
+            onChange={(e) => {
+              // Focus left on the select would swallow the keys after it (Space, Enter, dev keys).
+              e.currentTarget.blur()
+              handleSelectPracticeMode(e.target.value as PracticeMode)
+            }}
             aria-label="Practice mode"
             className="w-20 shrink-0 rounded-md border border-gray-300 bg-white px-1 py-1.5 text-xs"
           >
@@ -1217,7 +1221,10 @@ export function Practice({
           </select>
           <select
             value={pendingSelection.hand ?? handMode}
-            onChange={(e) => handleSelectHandMode(e.target.value as HandMode)}
+            onChange={(e) => {
+              e.currentTarget.blur()
+              handleSelectHandMode(e.target.value as HandMode)
+            }}
             aria-label="Hand"
             className="w-16 shrink-0 rounded-md border border-gray-300 bg-white px-1 py-1.5 text-xs"
           >
@@ -1461,7 +1468,11 @@ export function Practice({
           Mode
           <select
             value={pendingSelection.mode ?? practiceMode}
-            onChange={(e) => handleSelectPracticeMode(e.target.value as PracticeMode)}
+            onChange={(e) => {
+              // Focus left on the select would swallow the keys after it (Space, Enter, dev keys).
+              e.currentTarget.blur()
+              handleSelectPracticeMode(e.target.value as PracticeMode)
+            }}
             className="rounded-md border border-gray-300 bg-white px-2 py-1"
           >
             <option value="page">Page free</option>
@@ -1474,7 +1485,10 @@ export function Practice({
           Hand
           <select
             value={pendingSelection.hand ?? handMode}
-            onChange={(e) => handleSelectHandMode(e.target.value as HandMode)}
+            onChange={(e) => {
+              e.currentTarget.blur()
+              handleSelectHandMode(e.target.value as HandMode)
+            }}
             className="rounded-md border border-gray-300 bg-white px-2 py-1"
           >
             <option value="both">Both hands</option>
