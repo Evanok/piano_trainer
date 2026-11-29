@@ -39,6 +39,17 @@ export function devNotePitches(key: string, target: DevNoteTarget): number[] | n
   }
 }
 
+// Inputs that take no typing: a focused slider (zoom, volume, tempo) or
+// checkbox must not swallow the keys, and focus stays on one after a drag.
+const NON_TEXT_INPUT_TYPES = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'])
+
+function isTextEntry(element: HTMLElement): boolean {
+  if (element.tagName === 'INPUT') {
+    return !NON_TEXT_INPUT_TYPES.has((element as HTMLInputElement).type)
+  }
+  return element.tagName === 'SELECT' || element.tagName === 'TEXTAREA' || element.isContentEditable
+}
+
 /**
  * Listens for `o`/`k` on the window and calls `play` once per simulated note.
  * Does nothing (and returns a no-op) outside development. Ignored while typing
@@ -58,7 +69,7 @@ export function attachDevNoteKeys(
       keyEvent.ctrlKey ||
       keyEvent.metaKey ||
       keyEvent.altKey ||
-      (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName))
+      (target && isTextEntry(target))
     ) {
       return
     }
