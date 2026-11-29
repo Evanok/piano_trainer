@@ -133,12 +133,17 @@ interface TempoRun {
  * the score container's 1px border.
  */
 function TimelineLine() {
+  // A solid bar with a glow trailing behind it (Simply Piano's playhead): a
+  // thin translucent line read as decoration, not as the place to play.
   return (
     <div
       aria-hidden
-      className="pointer-events-none absolute inset-y-0 z-10 w-1 -translate-x-1/2 rounded-full bg-sky-500/60"
+      className="pointer-events-none absolute inset-y-0 z-10"
       style={{ left: `calc(1px + (100% - 2px) * ${SCROLL_MODE_LOOKAHEAD_FRACTION})` }}
-    />
+    >
+      <div className="absolute inset-y-0 right-0 w-12 bg-gradient-to-r from-blue-400/0 to-blue-400/35" />
+      <div className="absolute inset-y-0 -left-[3px] w-1.5 rounded-full bg-blue-600 shadow-[0_0_12px_3px_rgba(37,99,235,0.55)]" />
+    </div>
   )
 }
 
