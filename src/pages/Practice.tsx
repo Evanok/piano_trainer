@@ -14,24 +14,35 @@ import { isGuest } from '../api/auth'
 import { PianoScore, type LayoutMode, type PianoScoreHandle } from '../components/PianoScore'
 import { ComboOverlay, type ComboBreak } from '../components/ComboOverlay'
 import { LoopRangeBar } from '../components/LoopRangeBar'
+import { MetronomeControl } from '../components/MetronomeControl'
+import { PlaybackVolumeControl } from '../components/PlaybackVolumeControl'
 import { ScoreBusyOverlay } from '../components/ScoreBusyOverlay'
 import { ScoreHud } from '../components/ScoreHud'
 import { SuddenDeathCard, type SuddenDeathMiss } from '../components/SuddenDeathCard'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import { handPitchesOf, NO_HAND_PITCHES } from '../engine/handPitches'
-import { effectiveHandMode, extractExpectedEvents } from '../engine/ScoreParser'
+import {
+  effectiveHandMode,
+  extractExpectedEvents,
+  openingMeter,
+  openingTempoQuarterBpm,
+} from '../engine/ScoreParser'
 import { extractTimedNotes } from '../engine/scorePlayback'
-import { ScoreSynth } from '../engine/scoreSynth'
+import { DEFAULT_PLAYBACK_VOLUME, ScoreSynth } from '../engine/scoreSynth'
+import { loadPreference, savePreference } from '../engine/preferencesStore'
 import { eventIndexAtOrAfterMeasure, lastMeasureNumber, sectionForMeasureRange, type Section } from '../engine/sections'
 import { createSessionId } from '../engine/sessionLog'
 import { getSessions, saveSession } from '../engine/sessionStore'
 import { scoreBestCombo } from '../engine/statsAnalytics'
 import { DEFAULT_CHORD_TOLERANCE_MS, WaitEngine, type WaitEngineState } from '../engine/WaitEngine'
+import type { Meter } from '../engine/metronome'
+import { useMetronome } from '../hooks/useMetronome'
 import { midiToNoteName } from '../engine/noteNames'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useBackingTrack } from '../hooks/useBackingTrack'
 import { useWakeLock } from '../hooks/useWakeLock'
 import type { ExpectedEvent } from '../types/score'
+import { attachDevNoteKeys } from '../engine/devNoteKeys'
 import type { MidiNoteEvent } from '../types/midi'
 import type {
   HandMode,
@@ -74,6 +85,9 @@ const LONG_PRESS_MOVE_TOLERANCE_PX = 12
 
 /** Returned by runWhileBusy's work to keep the overlay up until the remounted score is ready. */
 const WAIT_FOR_READY = 'wait-for-ready'
+
+// With no time signature to read, the tempo counts quarters.
+const DEFAULT_BEAT_UNIT = 4
 
 // Desktop starts in Page free, mobile in Scroll free, for real scores and
 // generated exercises alike.
@@ -200,6 +214,10 @@ export function Practice({
   const [showKeyboard, setShowKeyboard] = useState(false)
   const [mobileKeyboardVisible, setMobileKeyboardVisible] = useState(true)
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false)
+  // The piece's opening time signature, which the metronome accents by default.
+  const [scoreMeter, setScoreMeter] = useState<Meter | null>(null)
+  const [scoreQuarterBpm, setScoreQuarterBpm] = useState<number | null>(null)
+  const metronome = useMetronome(scoreMeter, scoreQuarterBpm)
   // What drives navigation through the piece -- see PracticeMode. Computed
   // once at mount only: re-forcing a default whenever isMobile flips (resize,
   // rotation) would reintroduce the "state fights the user's choice" problem
@@ -221,6 +239,8 @@ export function Practice({
   const [expectedHandPitches, setExpectedHandPitches] = useState(NO_HAND_PITCHES)
 
   const [events, setEvents] = useState<ExpectedEvent[]>([])
+  const eventsRef = useRef<ExpectedEvent[]>([])
+  eventsRef.current = events
   const [sectionMessage, setSectionMessage] = useState<string | null>(null)
   // Scroll loop's range, in measures. It starts as the whole piece, which
   // is what makes the mode behave exactly like plain Scroll until a bound is
@@ -322,6 +342,15 @@ export function Practice({
   // eagerly on mount would risk it starting in a suspended state on some
   // browsers before any user gesture has happened.
   const synthRef = useRef<ScoreSynth | null>(null)
+  // The preview's volume, per device like the metronome's.
+  const [playbackVolume, setPlaybackVolume] = useState(
+    () => loadPreference('playback', { volume: DEFAULT_PLAYBACK_VOLUME }).volume,
+  )
+  const handlePlaybackVolumeChange = (volume: number) => {
+    setPlaybackVolume(volume)
+    synthRef.current?.setVolume(volume)
+    savePreference('playback', { volume })
+  }
   const sectionMessageTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const longPressTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null)
@@ -365,7 +394,6 @@ export function Practice({
   // MIDI input is simply not tracked (see the onNoteEvent effect below).
   const isFreePageMode = practiceMode === 'page'
   const resolvedLayoutMode: LayoutMode = practiceMode === 'page' ? 'page' : 'scroll'
-
   const clearDecayTimer = () => {
     if (decayTimeoutRef.current !== null) {
       clearTimeout(decayTimeoutRef.current)
@@ -511,6 +539,7 @@ export function Practice({
   const handleTogglePreviewPlayback = () => {
     if (!synthRef.current) {
       synthRef.current = new ScoreSynth()
+      synthRef.current.setVolume(playbackVolume)
     }
     const synth = synthRef.current
     if (isPreviewPlaying) {
@@ -522,7 +551,14 @@ export function Practice({
     if (!osmd) {
       return
     }
-    synth.play(extractTimedNotes(osmd, activeBounds, handModeRef.current), () => setIsPreviewPlaying(false))
+    // At the practice tempo (the metronome's,
+    // percentage buttons included), not the score's own marking: hearing a
+    // passage at the speed it is about to be played is the point. The bpm
+    // counts the meter's unit, the synth counts quarters.
+    const quarterBpm = (metronome.settings.bpm * 4) / (metronome.meter?.denominator ?? DEFAULT_BEAT_UNIT)
+    synth.play(extractTimedNotes(osmd, activeBounds, handModeRef.current, quarterBpm), () =>
+      setIsPreviewPlaying(false),
+    )
     setIsPreviewPlaying(true)
   }
 
@@ -727,49 +763,18 @@ export function Practice({
       setHeldPitches(engine.currentHeldPitches)
     }
     const unsubscribe = onNoteEvent(handleNoteEvent)
-    if (!import.meta.env.DEV) {
-      return unsubscribe
-    }
-    // Development only (import.meta.env.DEV, compiled away in production):
-    // plays without a MIDI keyboard by feeding the same handler a real note
-    // would reach.
-    // `o` plays every expected note not already held (a whole chord at once,
-    // within the chord tolerance), `k` plays one note that is not expected.
-    const handleDebugKey = (keyEvent: KeyboardEvent) => {
-      const target = keyEvent.target as HTMLElement | null
-      if (
-        keyEvent.repeat ||
-        keyEvent.ctrlKey ||
-        keyEvent.metaKey ||
-        keyEvent.altKey ||
-        (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName))
-      ) {
-        return
-      }
-      const key = keyEvent.key.toLowerCase()
-      if (key !== 'o' && key !== 'k') {
-        return
-      }
-      const engine = waitEngineRef.current
-      const expected = engine?.currentExpectedPitches ?? []
-      const held = engine?.currentHeldPitches ?? []
-      let pitches: number[]
-      if (key === 'o') {
-        pitches = expected.filter((pitch) => !held.includes(pitch))
-      } else {
-        let wrong = (expected[0] ?? 60) + 1
-        while (expected.includes(wrong)) {
-          wrong += 1
-        }
-        pitches = [wrong]
-      }
-      const timestamp = performance.now()
-      pitches.forEach((pitch) => handleNoteEvent({ pitch, velocity: 100, timestamp, type: 'noteon' }))
-    }
-    window.addEventListener('keydown', handleDebugKey)
+    // Development only: `o` plays the expected notes, `k` a wrong one (see
+    // devNoteKeys).
+    const detachDevKeys = attachDevNoteKeys(
+      () => {
+        const engine = waitEngineRef.current
+        return { expected: engine?.currentExpectedPitches ?? [], held: engine?.currentHeldPitches ?? [] }
+      },
+      (pitch, timestamp) => handleNoteEvent({ pitch, velocity: 100, timestamp, type: 'noteon' }),
+    )
     return () => {
       unsubscribe()
-      window.removeEventListener('keydown', handleDebugKey)
+      detachDevKeys()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onNoteEvent, onComplete])
@@ -782,6 +787,8 @@ export function Practice({
     synthRef.current?.stop()
     setIsPreviewPlaying(false)
     osmdRef.current = osmd
+    setScoreMeter(openingMeter(osmd))
+    setScoreQuarterBpm(openingTempoQuarterBpm(osmd))
     const newEvents = extractExpectedEvents(osmd, handMode)
     totalEventsRef.current = newEvents.length
     setTotalEvents(newEvents.length)
@@ -1185,6 +1192,7 @@ export function Practice({
               {backingTrackButtonLabel}
             </button>
           )}
+          <MetronomeControl compact metronome={metronome} scoreMeter={scoreMeter} />
           <button
             type="button"
             onClick={handleTogglePreviewPlayback}
@@ -1195,9 +1203,14 @@ export function Practice({
           >
             {isPreviewPlaying ? <StopIcon className="h-5 w-5" /> : <PlayIcon className="h-5 w-5" />}
           </button>
+          <PlaybackVolumeControl compact volume={playbackVolume} onVolumeChange={handlePlaybackVolumeChange} />
           <select
             value={pendingSelection.mode ?? practiceMode}
-            onChange={(e) => handleSelectPracticeMode(e.target.value as PracticeMode)}
+            onChange={(e) => {
+              // Focus left on the select would swallow the keys after it (Space, Enter, dev keys).
+              e.currentTarget.blur()
+              handleSelectPracticeMode(e.target.value as PracticeMode)
+            }}
             aria-label="Practice mode"
             className="w-20 shrink-0 rounded-md border border-gray-300 bg-white px-1 py-1.5 text-xs"
           >
@@ -1208,7 +1221,10 @@ export function Practice({
           </select>
           <select
             value={pendingSelection.hand ?? handMode}
-            onChange={(e) => handleSelectHandMode(e.target.value as HandMode)}
+            onChange={(e) => {
+              e.currentTarget.blur()
+              handleSelectHandMode(e.target.value as HandMode)
+            }}
             aria-label="Hand"
             className="w-16 shrink-0 rounded-md border border-gray-300 bg-white px-1 py-1.5 text-xs"
           >
@@ -1418,6 +1434,8 @@ export function Practice({
           {isPreviewPlaying ? <StopIcon className="h-4 w-4" /> : <PlayIcon className="h-4 w-4" />}
           {isPreviewPlaying ? 'Stop' : 'Play'}
         </button>
+        <PlaybackVolumeControl volume={playbackVolume} onVolumeChange={handlePlaybackVolumeChange} />
+        <MetronomeControl metronome={metronome} scoreMeter={scoreMeter} />
         {sourceKind === 'generated-training' ? (
           <>
             <span className="rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 text-sm text-gray-600">
@@ -1450,7 +1468,11 @@ export function Practice({
           Mode
           <select
             value={pendingSelection.mode ?? practiceMode}
-            onChange={(e) => handleSelectPracticeMode(e.target.value as PracticeMode)}
+            onChange={(e) => {
+              // Focus left on the select would swallow the keys after it (Space, Enter, dev keys).
+              e.currentTarget.blur()
+              handleSelectPracticeMode(e.target.value as PracticeMode)
+            }}
             className="rounded-md border border-gray-300 bg-white px-2 py-1"
           >
             <option value="page">Page free</option>
@@ -1463,7 +1485,10 @@ export function Practice({
           Hand
           <select
             value={pendingSelection.hand ?? handMode}
-            onChange={(e) => handleSelectHandMode(e.target.value as HandMode)}
+            onChange={(e) => {
+              e.currentTarget.blur()
+              handleSelectHandMode(e.target.value as HandMode)
+            }}
             className="rounded-md border border-gray-300 bg-white px-2 py-1"
           >
             <option value="both">Both hands</option>

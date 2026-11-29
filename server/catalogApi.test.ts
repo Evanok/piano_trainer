@@ -10,6 +10,8 @@ describe('isAllowedForGuest', () => {
   it('allows browsing the catalog, opening a score and reading the history', () => {
     expect(isAllowedForGuest('GET', '/api/scores')).toBe(true)
     expect(isAllowedForGuest('GET', '/api/scores/2a1c4f6e-0000-4000-8000-000000000000/file')).toBe(true)
+    // One entry's metadata, which a reloaded score address reopens from.
+    expect(isAllowedForGuest('GET', '/api/scores/2a1c4f6e-0000-4000-8000-000000000000')).toBe(true)
     expect(isAllowedForGuest('GET', '/api/stats')).toBe(true)
     expect(isAllowedForGuest('GET', '/api/key-signatures')).toBe(true)
     expect(isAllowedForGuest('GET', '/api/chords')).toBe(true)
@@ -25,8 +27,6 @@ describe('isAllowedForGuest', () => {
   it('is an allowlist, so an endpoint nobody thought about is closed by default', () => {
     expect(isAllowedForGuest('GET', '/api/something-new')).toBe(false)
     expect(isAllowedForGuest(undefined, '/api/scores')).toBe(false)
-    // Reading one entry's metadata is not an endpoint at all (only its file is).
-    expect(isAllowedForGuest('GET', '/api/scores/2a1c4f6e-0000-4000-8000-000000000000')).toBe(false)
   })
 })
 

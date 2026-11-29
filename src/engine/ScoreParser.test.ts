@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { noteFinger, selectHandStaff, selectHandStaves } from './ScoreParser'
+import {
+  noteFinger,
+  openingMeter,
+  openingTempoQuarterBpm,
+  selectHandStaff,
+  selectHandStaves,
+} from './ScoreParser'
 
 // The staff objects only ever get compared by identity (a note's ParentStaff is
 // matched against the selected one), so plain strings stand in for them here --
@@ -116,5 +122,63 @@ describe('noteFinger', () => {
     expect(noteFinger({ Fingering: { value: '0' } })).toBeNull()
     expect(noteFinger({ Fingering: { value: '6' } })).toBeNull()
     expect(noteFinger({ Fingering: { value: '3rd' } })).toBeNull()
+  })
+})
+
+describe('openingMeter', () => {
+  it('reads the first measure time signature', () => {
+    const osmd = { Sheet: { SourceMeasures: [{ ActiveTimeSignature: { Numerator: 6, Denominator: 8 } }] } }
+    expect(openingMeter(osmd)).toEqual({ numerator: 6, denominator: 8 })
+  })
+
+  it('is null when the score states none', () => {
+    expect(openingMeter({ Sheet: { SourceMeasures: [{ ActiveTimeSignature: null }] } })).toBeNull()
+    expect(openingMeter({ Sheet: { SourceMeasures: [] } })).toBeNull()
+  })
+})
+
+describe('openingTempoQuarterBpm', () => {
+  const mark = (beatUnit: string, perMinute: number, dotted = false) => ({
+    InstantaneousTempo: { beatUnit, dotted, TempoInBpm: perMinute },
+  })
+
+  it('converts a metronome mark to quarter notes per minute', () => {
+    const sheet = (tempo: ReturnType<typeof mark>) => ({
+      Sheet: { HasBPMInfo: true, SourceMeasures: [{ TempoInBPM: 0, TempoExpressions: [tempo] }] },
+    })
+    expect(openingTempoQuarterBpm(sheet(mark('quarter', 100)))).toBe(100)
+    expect(openingTempoQuarterBpm(sheet(mark('quarter', 60, true)))).toBe(90)
+    expect(openingTempoQuarterBpm(sheet(mark('half', 50, true)))).toBe(150)
+    expect(openingTempoQuarterBpm(sheet(mark('eighth', 120)))).toBe(60)
+  })
+
+  it('finds a mark on the second measure (after a pickup)', () => {
+    const osmd = {
+      Sheet: { HasBPMInfo: true, SourceMeasures: [{ TempoExpressions: [] }, { TempoExpressions: [mark('quarter', 72)] }] },
+    }
+    expect(openingTempoQuarterBpm(osmd)).toBe(72)
+  })
+
+  it('reads a sound tempo, whether or not OSMD filled its sheet default', () => {
+    expect(
+      openingTempoQuarterBpm({ Sheet: { HasBPMInfo: true, DefaultStartTempoInBpm: 88, SourceMeasures: [{ TempoInBPM: 88 }] } }),
+    ).toBe(88)
+    expect(openingTempoQuarterBpm({ Sheet: { HasBPMInfo: true, SourceMeasures: [{ TempoInBPM: 88 }] } })).toBe(88)
+    // A bare <sound tempo> only reaches the sheet default.
+    expect(
+      openingTempoQuarterBpm({ Sheet: { HasBPMInfo: true, DefaultStartTempoInBpm: 96, SourceMeasures: [{ TempoInBPM: 0 }] } }),
+    ).toBe(96)
+  })
+
+  it('ignores a tempo first stated later in the piece', () => {
+    // Measures read before any tempo was stated carry OSMD's 120 default.
+    const osmd = {
+      Sheet: { HasBPMInfo: true, DefaultStartTempoInBpm: 66, SourceMeasures: [{ TempoInBPM: 120 }, { TempoInBPM: 120 }] },
+    }
+    expect(openingTempoQuarterBpm(osmd)).toBeNull()
+  })
+
+  it('is null when the score states no tempo', () => {
+    expect(openingTempoQuarterBpm({ Sheet: { HasBPMInfo: false, SourceMeasures: [{ TempoInBPM: 120 }] } })).toBeNull()
   })
 })

@@ -1,6 +1,6 @@
 import type { OpenSheetMusicDisplay } from 'opensheetmusicdisplay'
 import type { HandMode } from '../types/practice'
-import { isTieContinuation, noteToMidi, playableInstrument, targetStaffForHand } from './ScoreParser'
+import { isTieContinuation, noteToMidi, openingTempoQuarterBpm, playableInstrument, targetStaffForHand } from './ScoreParser'
 
 const DEFAULT_BPM = 120
 // MusicXML/OSMD tempo (BPM) counts quarter notes per minute, and a whole note
@@ -23,7 +23,7 @@ export interface RawTimelineStep {
   bpm: number
 }
 
-function normalizeBpm(bpm: number): number {
+function normalizeWrittenBpm(bpm: number): number {
   return bpm > 0 ? bpm : DEFAULT_BPM
 }
 
@@ -37,7 +37,21 @@ function normalizeBpm(bpm: number): number {
 // it must use the tempo that was active back then, not the new step's tempo:
 // a tempo instruction at this step's timestamp takes effect starting here, it
 // doesn't apply retroactively to the note that just finished.
-export function buildTimeline(steps: RawTimelineStep[]): TimedNote[] {
+//
+// `openingQuarterBpm`, when given, is the speed the piece's opening tempo is
+// played at (the practice screen's tempo): every tempo in the piece is scaled
+// by the same ratio, so a later tempo change keeps its proportion. Without it
+// the score's own markings are played as written. `scoreOpeningBpm` is what
+// that opening tempo is in the score (defaults to the first step's).
+export function buildTimeline(
+  steps: RawTimelineStep[],
+  openingQuarterBpm?: number,
+  scoreOpeningBpm?: number,
+): TimedNote[] {
+  const reference =
+    scoreOpeningBpm && scoreOpeningBpm > 0 ? scoreOpeningBpm : normalizeWrittenBpm(steps[0]?.bpm ?? DEFAULT_BPM)
+  const scale = openingQuarterBpm && openingQuarterBpm > 0 ? openingQuarterBpm / reference : 1
+  const normalizeBpm = (bpm: number) => normalizeWrittenBpm(bpm) * scale
   const notes: TimedNote[] = []
   // Time starts at the first step, not at the top of the piece: a range that
   // begins at measure 21 must start sounding at once, not after 20 measures
@@ -83,6 +97,7 @@ export function extractTimedNotes(
   osmd: OpenSheetMusicDisplay,
   range: PlaybackRange | null = null,
   handMode: HandMode = 'both',
+  openingQuarterBpm?: number,
 ): TimedNote[] {
   const sheet = osmd.Sheet
   if (!sheet || sheet.SourceMeasures.length === 0) {
@@ -121,5 +136,5 @@ export function extractTimedNotes(
     })
     iterator.moveToNext()
   }
-  return buildTimeline(steps)
+  return buildTimeline(steps, openingQuarterBpm, openingTempoQuarterBpm(osmd) ?? undefined)
 }

@@ -341,6 +341,16 @@ async function handleLogin(req: IncomingMessage, res: ServerResponse, throttle: 
   sendJson(res, 200, { token: tokenForPassword(matched.password, matched.role), role: matched.role })
 }
 
+// One entry's metadata, so a reloaded page can reopen the score its address
+// names (the file alone carries no title).
+function handleGetEntry(res: ServerResponse, dataDir: string, id: string): void {
+  const entry = findEntry(dataDir, id)
+  if (!entry) {
+    throw new HttpError(404, 'Score not found in the catalog.')
+  }
+  sendJson(res, 200, entry)
+}
+
 function handleDownload(res: ServerResponse, dataDir: string, id: string): void {
   const entry = findEntry(dataDir, id)
   if (!entry) {
@@ -373,7 +383,7 @@ export function isAllowedForGuest(method: string | undefined, pathname: string):
     pathname === '/api/key-signatures' ||
     pathname === '/api/chords' ||
     pathname === '/api/stats' ||
-    /^\/api\/scores\/[^/]+\/file$/.test(pathname)
+    /^\/api\/scores\/[^/]+(\/file)?$/.test(pathname)
   )
 }
 
@@ -443,6 +453,8 @@ export function createCatalogApi(dataDir: string = resolveDataDir()): CatalogApi
         await handleUpload(req, res, dataDir, url)
       } else if (downloadMatch && req.method === 'GET') {
         handleDownload(res, dataDir, decodeURIComponent(downloadMatch[1]))
+      } else if (entryMatch && req.method === 'GET') {
+        handleGetEntry(res, dataDir, decodeURIComponent(entryMatch[1]))
       } else if (entryMatch && req.method === 'PATCH') {
         await handleUpdate(req, res, dataDir, decodeURIComponent(entryMatch[1]))
       } else if (entryMatch && req.method === 'DELETE') {

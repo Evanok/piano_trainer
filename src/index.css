@@ -283,3 +283,12 @@ body {
     animation: combo-break 1ms linear both;
   }
 }
+
+
+/* OSMD's own cursor (a translucent green bar) is kept in the layout, since the
+   scroll reads its position, but never shown: the current note is coloured
+   instead. Inline opacity alone was not enough, a cursor shown again on some
+   path came back green over the current note. */
+img[id^='cursorImg-'] {
+  opacity: 0 !important;
+}

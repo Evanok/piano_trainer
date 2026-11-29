@@ -224,3 +224,41 @@ export function KeyboardIcon({ className }: IconProps) {
     </svg>
   )
 }
+
+export function MetronomeIcon({ className }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M9.5 3h5l4.5 18H5L9.5 3z" />
+      <path d="M7 15h10" />
+      <path d="M12 15l5.5-9" />
+    </svg>
+  )
+}
+
+/** A speaker with zero to two sound waves, by how loud the volume is set. */
+export function VolumeIcon({ className, level }: IconProps & { level: 0 | 1 | 2 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor" />
+      {level === 0 && <path d="m16 9 5 6M21 9l-5 6" />}
+      {level >= 1 && <path d="M15.5 9.5a3.5 3.5 0 0 1 0 5" />}
+      {level >= 2 && <path d="M18.5 6.5a8 8 0 0 1 0 11" />}
+    </svg>
+  )
+}

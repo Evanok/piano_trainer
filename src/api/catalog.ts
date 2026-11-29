@@ -127,6 +127,15 @@ export async function uploadScore(file: File): Promise<CatalogEntry> {
  * decides how to read the content (compressed .mxl vs plain XML) from it, so a
  * catalog score has to reach PianoScore exactly as a freshly picked file would.
  */
+/** One catalog entry, by id (a reloaded score address). */
+export async function fetchScoreEntry(id: string): Promise<CatalogEntry> {
+  const response = await fetch(`/api/scores/${encodeURIComponent(id)}`, { headers: authHeaders() })
+  if (!response.ok) {
+    await failed(response)
+  }
+  return (await response.json()) as CatalogEntry
+}
+
 export async function downloadScoreFile(entry: CatalogEntry): Promise<File> {
   const response = await fetch(`/api/scores/${encodeURIComponent(entry.id)}/file`, { headers: authHeaders() })
   if (!response.ok) {
