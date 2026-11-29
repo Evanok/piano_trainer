@@ -6,6 +6,19 @@ from `git log` (one line per change; the commits have the details).
 
 Add new entries at the top: `## <Title> (YYYY-MM-DD)`.
 
+## Auto-scroll: score laid out in time under a fixed line (2026-11-24)
+
+- While auto-scroll is on, the score is laid out in proportion to time, at one scale for the whole piece, and
+  slides at a constant speed under a fixed vertical line: a note is played as it crosses it (Simply Piano). The
+  count-in scrolls the first note in from the right onto the line on the beat. The fading notes are gone.
+- No collisions by construction, with tight spacing: each note gets its own ink (head, accidental, dot, flag)
+  plus a small padding before the next one. The piece has one base speed (the one four measures in five fit
+  at) and only denser measures scroll faster, so a single run of 32nds no longer stretches the whole piece.
+  Pieces are 1.2 to 2.8 times their ordinary width, and the auto-scroll zoom shows about 2.5 measures ahead.
+- Done in OSMD's layout pass (measure widths, then each onset's tick context), so slurs, dynamics and fingerings
+  follow the notes. Measure widths are corrected over a couple of renders because OSMD stretches them by an
+  undocumented factor. Measured on seven catalog scores: 0ms between where a note is and when it is due.
+
 ## Auto-scroll: notes fade in instead of a playhead (2026-11-16)
 
 - The moving band is gone. Upcoming notes are dimmed, and each one comes up to full opacity over the beat before
