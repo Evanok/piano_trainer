@@ -6,6 +6,13 @@ from `git log` (one line per change; the commits have the details).
 
 Add new entries at the top: `## <Title> (YYYY-MM-DD)`.
 
+## Volume control for the Play preview (2026-11-28)
+
+- A speaker button beside Play (desktop and mobile header) opens a slider for the preview's volume. 50% is the
+  level the preview always had, 100% is about 2.8 times louder, and a compressor keeps dense chords from
+  distorting at the top. The change applies while the preview plays, and the setting is kept per device
+  (`playback` preference).
+
 ## Auto-scroll: score laid out in time under a fixed line (2026-11-24)
 
 - While auto-scroll is on, the score is laid out in proportion to time, at one scale for the whole piece, and

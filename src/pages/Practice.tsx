@@ -16,6 +16,7 @@ import { ComboOverlay, type ComboBreak } from '../components/ComboOverlay'
 import { LoopRangeBar } from '../components/LoopRangeBar'
 import { AutoScrollControl } from '../components/AutoScrollControl'
 import { MetronomeControl } from '../components/MetronomeControl'
+import { PlaybackVolumeControl } from '../components/PlaybackVolumeControl'
 import { ScoreBusyOverlay } from '../components/ScoreBusyOverlay'
 import { ScoreHud } from '../components/ScoreHud'
 import { SuddenDeathCard, type SuddenDeathMiss } from '../components/SuddenDeathCard'
@@ -30,7 +31,8 @@ import {
   openingTempoQuarterBpm,
 } from '../engine/ScoreParser'
 import { extractTimedNotes } from '../engine/scorePlayback'
-import { ScoreSynth } from '../engine/scoreSynth'
+import { DEFAULT_PLAYBACK_VOLUME, ScoreSynth } from '../engine/scoreSynth'
+import { loadPreference, savePreference } from '../engine/preferencesStore'
 import { eventIndexAtOrAfterMeasure, lastMeasureNumber, sectionForMeasureRange, type Section } from '../engine/sections'
 import { createSessionId } from '../engine/sessionLog'
 import { getSessions, saveSession } from '../engine/sessionStore'
@@ -408,6 +410,15 @@ export function Practice({
   // eagerly on mount would risk it starting in a suspended state on some
   // browsers before any user gesture has happened.
   const synthRef = useRef<ScoreSynth | null>(null)
+  // The preview's volume, per device like the metronome's.
+  const [playbackVolume, setPlaybackVolume] = useState(
+    () => loadPreference('playback', { volume: DEFAULT_PLAYBACK_VOLUME }).volume,
+  )
+  const handlePlaybackVolumeChange = (volume: number) => {
+    setPlaybackVolume(volume)
+    synthRef.current?.setVolume(volume)
+    savePreference('playback', { volume })
+  }
   const sectionMessageTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const longPressTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null)
@@ -603,6 +614,7 @@ export function Practice({
   const handleTogglePreviewPlayback = () => {
     if (!synthRef.current) {
       synthRef.current = new ScoreSynth()
+      synthRef.current.setVolume(playbackVolume)
     }
     const synth = synthRef.current
     if (isPreviewPlaying) {
@@ -1611,6 +1623,7 @@ export function Practice({
           >
             {isPreviewPlaying ? <StopIcon className="h-5 w-5" /> : <PlayIcon className="h-5 w-5" />}
           </button>
+          <PlaybackVolumeControl compact volume={playbackVolume} onVolumeChange={handlePlaybackVolumeChange} />
           <select
             value={pendingSelection.mode ?? practiceMode}
             onChange={(e) => handleSelectPracticeMode(e.target.value as PracticeMode)}
@@ -1838,6 +1851,7 @@ export function Practice({
           {isPreviewPlaying ? <StopIcon className="h-4 w-4" /> : <PlayIcon className="h-4 w-4" />}
           {isPreviewPlaying ? 'Stop' : 'Play'}
         </button>
+        <PlaybackVolumeControl volume={playbackVolume} onVolumeChange={handlePlaybackVolumeChange} />
         <MetronomeControl metronome={metronome} scoreMeter={scoreMeter} runActive={runActive} />
         <AutoScrollControl
           enabled={autoScroll}
