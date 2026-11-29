@@ -166,8 +166,28 @@ function tryColorNoteFast(osmd: OpenSheetMusicDisplay, note: Note, color: string
 //  - height: the single staffline should fill the container's height rather
 //    than leaving blank space below it, and never exceed it.
 const SCROLL_MODE_SAMPLE_MEASURES = 8
+// A resize refits the zoom only past this relative change (a redraw costs
+// up to a second on a phone), and waits for the resize to settle first.
+const SCROLL_REFIT_MIN_CHANGE = 0.03
+const SCROLL_REFIT_DELAY_MS = 150
 
-function fitScrollZoom(osmd: OpenSheetMusicDisplay, container: HTMLElement): void {
+// What the fit depends on, at zoom 1, so a resize of the container (the
+// virtual keyboard shown or hidden, a rotation) can redo it without measuring
+// again.
+interface ScrollFit {
+  /** Zoom per container pixel of width that fits the target measure count. */
+  widthZoomPerPx: number
+  /** The whole piece's staffline height at zoom 1. */
+  heightAtZoom1: number
+}
+
+function fittedZoom(fit: ScrollFit, container: HTMLElement): number {
+  const widthBasedZoom = container.clientWidth * fit.widthZoomPerPx
+  const heightBasedZoom = container.clientHeight / fit.heightAtZoom1
+  return Math.min(Math.max(Math.min(widthBasedZoom, heightBasedZoom), 0.5), 5)
+}
+
+function fitScrollZoom(osmd: OpenSheetMusicDisplay, container: HTMLElement): ScrollFit | null {
   const svg = container.querySelector('svg')
   const groups = Array.from(container.querySelectorAll('g.vf-measure'))
   const leftXs = Array.from(new Set(groups.map((g) => Math.round(g.getBoundingClientRect().left)))).sort(
@@ -176,15 +196,17 @@ function fitScrollZoom(osmd: OpenSheetMusicDisplay, container: HTMLElement): voi
   const sampleCount = Math.min(SCROLL_MODE_SAMPLE_MEASURES, leftXs.length - 1)
   const heightAtCurrentZoom = svg ? parseFloat(svg.getAttribute('height') ?? '0') : 0
   if (sampleCount < 1 || !heightAtCurrentZoom) {
-    return
+    return null
   }
   const sampledWidthAtCurrentZoom = leftXs[sampleCount] - leftXs[0]
   const avgMeasureWidthAtZoom1 = sampledWidthAtCurrentZoom / sampleCount / osmd.Zoom
-  const heightAtZoom1 = heightAtCurrentZoom / osmd.Zoom
-  const widthBasedZoom = container.clientWidth / SCROLL_MODE_TARGET_VISIBLE_MEASURES / avgMeasureWidthAtZoom1
-  const heightBasedZoom = container.clientHeight / heightAtZoom1
-  osmd.Zoom = Math.min(Math.max(Math.min(widthBasedZoom, heightBasedZoom), 0.5), 5)
+  const fit = {
+    widthZoomPerPx: 1 / SCROLL_MODE_TARGET_VISIBLE_MEASURES / avgMeasureWidthAtZoom1,
+    heightAtZoom1: heightAtCurrentZoom / osmd.Zoom,
+  }
+  osmd.Zoom = fittedZoom(fit, container)
   osmd.render()
+  return fit
 }
 
 // Vertically centers the staffline using the WHOLE (uncropped) piece's own
@@ -291,6 +313,8 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
   // The whole (uncropped) piece's own natural rendered height at that same
   // zoom -- see applyStableVerticalOffset.
   const stableScrollHeightRef = useRef<number | null>(null)
+  // What the scroll zoom was fitted from, to fit it again on a resize.
+  const scrollFitRef = useRef<ScrollFit | null>(null)
   // The timeline layout's own zoom (see TIMELINE_MEASURES_AHEAD), while it is on.
   const timelineZoomRef = useRef<number | null>(null)
   // osmdRef.current becomes non-null synchronously on construction, well
@@ -434,6 +458,7 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
     pendingMarksRef.current = new Map()
     stableScrollZoomRef.current = null
     stableScrollHeightRef.current = null
+    scrollFitRef.current = null
     hasLoadedRef.current = false
     let cancelled = false
 
@@ -472,7 +497,7 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
         }
         osmd.render()
         if (layoutMode === 'scroll' && containerRef.current) {
-          fitScrollZoom(osmd, containerRef.current)
+          scrollFitRef.current = fitScrollZoom(osmd, containerRef.current)
           stableScrollZoomRef.current = osmd.Zoom
           const svg = containerRef.current.querySelector('svg')
           stableScrollHeightRef.current = svg ? parseFloat(svg.getAttribute('height') ?? '0') : null
@@ -591,6 +616,68 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
     }
     scrollCursorIntoView(osmd, container, layoutModeRef.current)
   }
+
+  // The scroll layout is fitted to the container once at load. When the
+  // container changes size (the virtual keyboard shown or hidden, a rotation)
+  // the staff is centred again and, if the fitted zoom moved, redrawn at it,
+  // so the score uses the room it has rather than staying where it was.
+  const refitScroll = () => {
+    const osmd = osmdRef.current
+    const container = containerRef.current
+    const fit = scrollFitRef.current
+    const stable = stableScrollZoomRef.current
+    if (!osmd || !hasLoadedRef.current || !container || layoutModeRef.current !== 'scroll' || !fit || stable === null) {
+      return
+    }
+    const next = fittedZoom(fit, container)
+    if (Math.abs(next - stable) / stable > SCROLL_REFIT_MIN_CHANGE) {
+      const ratio = next / stable
+      stableScrollZoomRef.current = next
+      stableScrollHeightRef.current = fit.heightAtZoom1 * next
+      if (timelineZoomRef.current !== null) {
+        timelineZoomRef.current *= ratio
+      }
+      osmd.Zoom = scrollZoom() ?? next
+      const savedIterator = osmd.cursor.iterator
+      osmd.render()
+      if (savedIterator) {
+        osmd.cursor.iterator = savedIterator
+      }
+      applyTimelineMargins(container, timelineRef.current !== null)
+      osmd.cursor.show()
+      reapplyColors(osmd)
+    }
+    applyStableVerticalOffset(container, scrollHeight())
+    scrollToCursor(osmd)
+  }
+  const refitScrollRef = useRef(refitScroll)
+  refitScrollRef.current = refitScroll
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container || layoutMode !== 'scroll' || typeof ResizeObserver === 'undefined') {
+      return
+    }
+    let size = { width: container.clientWidth, height: container.clientHeight }
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const observer = new ResizeObserver(() => {
+      if (container.clientWidth === size.width && container.clientHeight === size.height) {
+        return
+      }
+      size = { width: container.clientWidth, height: container.clientHeight }
+      if (timer !== null) {
+        clearTimeout(timer)
+      }
+      timer = setTimeout(() => refitScrollRef.current(), SCROLL_REFIT_DELAY_MS)
+    })
+    observer.observe(container)
+    return () => {
+      observer.disconnect()
+      if (timer !== null) {
+        clearTimeout(timer)
+      }
+    }
+  }, [layoutMode])
 
   // Crops rendering to `bounds` (null = the whole piece): one full render.
   const applyCrop = (osmd: OpenSheetMusicDisplay, bounds: MeasureBounds | null) => {

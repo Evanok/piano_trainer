@@ -6,6 +6,12 @@ from `git log` (one line per change; the commits have the details).
 
 Add new entries at the top: `## <Title> (YYYY-MM-DD)`.
 
+## Scroll layout refits to the room it has, playhead and cursor fixes (2026-11-28)
+
+- Showing or hiding the virtual keyboard (or rotating the phone) now re-centres the scrolling score and redraws it at the zoom that fits the new height (`ResizeObserver` in `PianoScore`, `refitScroll`). It used to stay at the size and position fitted at load. A redraw only happens past a 3% zoom change, since it costs up to a second on a phone.
+- The auto-scroll line is now a solid blue bar with a trailing glow, like Simply Piano's playhead. The thin translucent line read as decoration.
+- OSMD's own cursor image (a translucent green bar) is hidden in CSS for good. An inline `opacity: 0` was the only thing hiding it, and a green band over the current note was reported after a long press.
+
 ## Volume control for the Play preview (2026-11-28)
 
 - A speaker button beside Play (desktop and mobile header) opens a slider for the preview's volume. 50% is the
