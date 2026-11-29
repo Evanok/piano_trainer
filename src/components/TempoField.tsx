@@ -20,7 +20,7 @@ const STEP_BUTTON =
 
 /**
  * The tempo, as a field with -/+ steppers, a tap button and a slider. Used by
- * both the metronome and the auto-scroll panels, which share one tempo.
+ * the metronome panel; the Play preview plays at the same tempo.
  */
 export function TempoField({ bpm, onChange, disabled = false, scoreTempo = null }: TempoFieldProps) {
   const [draft, setDraft] = useState(String(bpm))

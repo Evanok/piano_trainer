@@ -6,6 +6,11 @@ from `git log` (one line per change; the commits have the details).
 
 Add new entries at the top: `## <Title> (YYYY-MM-DD)`.
 
+## Tempo mode removed (2026-11-28)
+
+- The auto-scroll (tempo mode) is gone: none of its three versions was usable in practice. Removed: the Auto-scroll control and its Start/Stop, the timing judge (`TempoEngine`), the playhead and the time-proportional layout (`playhead.ts`, `timelineLayout.ts`, `timelineOsmd.ts`), their hooks in `PianoScore` (`stepTo`, `markEvent`, `followTime`, `setTimeline`), the Rhythm card on the End screen and `tempo` on session records (old records keep the field on disk, it is ignored), and the metronome's run grid (anchoring and muting windows).
+- Kept: the metronome, the tempo read from the score with its 50 to 100% buttons, Play at that tempo with its volume, the resize refit, the screen addresses, and OSMD 2.3.1. The `o`/`k` dev keys are back to Wait Mode only.
+
 ## Play follows the practice tempo (2026-11-28)
 
 - The Play preview used the score's own tempo markings and ignored the practice tempo, so picking 50% under auto-scroll still played the passage at full speed. It now plays the opening tempo at the tempo shared by auto-scroll and the metronome (percentage buttons included), and scales any later tempo change by the same ratio (`buildTimeline`'s `openingQuarterBpm`). The bpm counts the meter's unit (eighths in 6/8) and is converted to quarters for the synth.

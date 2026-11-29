@@ -7,7 +7,7 @@ export const stopTouch = (event: ReactTouchEvent) => event.stopPropagation()
 
 /**
  * A header button's dropdown panel: open state, and closing on a press outside
- * `rootRef` or on Escape. Shared by the metronome and auto-scroll panels.
+ * `rootRef` or on Escape. Used by the metronome and playback volume panels.
  */
 export function usePopover() {
   const [isOpen, setIsOpen] = useState(false)

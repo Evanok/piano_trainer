@@ -21,32 +21,16 @@ export interface MetronomeState {
   scoreBpm: number | null
   /** Sets the tempo to a share of the score's, and keeps that share for the next piece. */
   applyScorePercent: (percent: number) => void
-  /** Whether the player wants to hear it; independent of the tempo mode. */
+  /** Whether it is ticking. */
   soundOn: boolean
   toggleSound: () => Promise<void>
   /** Registers a beat listener (the icon's flash); returns its unsubscribe. */
   subscribeBeat: (listener: (accent: BeatAccent) => void) => () => void
-  /**
-   * Puts the clicks on a tempo run's grid: a downbeat at `anchorMs` (the
-   * count-in's first beat), muted from `originMs` on when the sound is off, so
-   * the count-in is heard either way. With `endMs` (a loop pass) the mute
-   * stops there, so the next pass's count-in is heard too.
-   */
-  startRunGrid: (anchorMs: number, originMs: number, endMs: number | null) => Promise<void>
-  /**
-   * A loop going round on the same grid: nothing to re-anchor, the next
-   * pass's count-in is already being heard, and the clicks (when the sound is
-   * off) go quiet again from its `originMs` up to its `endMs`.
-   */
-  continueRunGrid: (originMs: number, endMs: number) => void
-  /** The run is over: the clicks stop unless the player has the sound on. */
-  endRunGrid: () => void
 }
 
 /**
- * The practice screen's one metronome. Shared by its panel and by the tempo
- * mode, which scrolls at its tempo and counts in with it, so there is a single
- * bpm to set. Settings persist per device; the sound being on does not.
+ * The practice screen's one metronome. Its tempo is also the one the Play
+ * preview plays at, so there is a single bpm to set. Settings persist per device; the sound being on does not.
  *
  * A piece that states its tempo starts at `scorePercent` of it (converted to
  * the counted unit), once per loaded tempo: a remount of the same piece (a
@@ -59,9 +43,6 @@ export function useMetronome(scoreMeter: Meter | null, scoreQuarterBpm: number |
   )
   const [soundOn, setSoundOn] = useState(false)
   const soundOnRef = useRef(false)
-  const runActiveRef = useRef(false)
-  // The run's downbeat, kept so the sound turned on mid-run joins its grid.
-  const gridAnchorRef = useRef<number | null>(null)
   const metronomeRef = useRef<Metronome | null>(null)
   const listenersRef = useRef(new Set<(accent: BeatAccent) => void>())
   const meter = useMemo(
@@ -135,20 +116,6 @@ export function useMetronome(scoreMeter: Meter | null, scoreQuarterBpm: number |
   const toggleSound = useCallback(async () => {
     const metronome = getMetronome()
     const next = !soundOnRef.current
-    if (runActiveRef.current) {
-      if (metronome.isRunning) {
-        // Already ticking on the run's grid (maybe muted): only the mute changes.
-        metronome.setSilentFrom(next ? null : performance.now())
-        setSound(next)
-        return
-      }
-      if (next && gridAnchorRef.current !== null) {
-        // A past anchor is fine: the scheduler skips ahead to the next beat
-        // of that grid, accents included.
-        setSound(await metronome.start({ anchorMs: gridAnchorRef.current }))
-        return
-      }
-    }
     if (next) {
       setSound(await metronome.start())
     } else {
@@ -164,34 +131,6 @@ export function useMetronome(scoreMeter: Meter | null, scoreQuarterBpm: number |
     }
   }, [])
 
-  const startRunGrid = useCallback(
-    async (anchorMs: number, originMs: number, endMs: number | null) => {
-      runActiveRef.current = true
-      gridAnchorRef.current = anchorMs
-      const metronome = getMetronome()
-      await metronome.start({ anchorMs, silentFromMs: soundOnRef.current ? null : originMs })
-      if (!soundOnRef.current && endMs !== null) {
-        metronome.setSilentFrom(originMs, endMs)
-      }
-    },
-    [getMetronome],
-  )
-
-  const continueRunGrid = useCallback((originMs: number, endMs: number) => {
-    runActiveRef.current = true
-    if (!soundOnRef.current) {
-      metronomeRef.current?.setSilentFrom(originMs, endMs)
-    }
-  }, [])
-
-  const endRunGrid = useCallback(() => {
-    runActiveRef.current = false
-    gridAnchorRef.current = null
-    if (!soundOnRef.current) {
-      metronomeRef.current?.stop()
-    }
-  }, [])
-
   return {
     settings,
     updateSettings,
@@ -201,8 +140,5 @@ export function useMetronome(scoreMeter: Meter | null, scoreQuarterBpm: number |
     soundOn,
     toggleSound,
     subscribeBeat,
-    startRunGrid,
-    continueRunGrid,
-    endRunGrid,
   }
 }

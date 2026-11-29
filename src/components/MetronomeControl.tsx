@@ -11,8 +11,6 @@ interface MetronomeControlProps {
   metronome: MetronomeState
   /** The piece's opening time signature, null until loaded or when it states none. */
   scoreMeter: Meter | null
-  /** An auto-scroll run is under way: tempo and meter cannot change under it. */
-  runActive: boolean
 }
 
 const BEAT_FLASH_MS = 110
@@ -30,7 +28,7 @@ function meterHint(meter: Meter | null, bpm: number): string {
 /**
  * The practice screen's metronome: one icon that opens a small panel (on/off,
  * tempo, time signature, volume, tap tempo). The state lives in
- * `useMetronome` (Practice), since auto-scroll shares the tempo; only the
+ * `useMetronome` (Practice), since the Play preview shares the tempo; only the
  * beat flash lives here, so a tick re-renders this button and nothing else --
  * the practice screen around it is far too heavy for that.
  *
@@ -39,7 +37,7 @@ function meterHint(meter: Meter | null, bpm: number): string {
  * can still be forced. Only the opening signature is read: a piece that
  * changes meter midway keeps counting the first one.
  */
-export function MetronomeControl({ compact = false, metronome, scoreMeter, runActive }: MetronomeControlProps) {
+export function MetronomeControl({ compact = false, metronome, scoreMeter }: MetronomeControlProps) {
   const { settings, updateSettings, meter, scoreBpm, applyScorePercent, soundOn, toggleSound, subscribeBeat } = metronome
   const { isOpen, setIsOpen, rootRef } = usePopover()
   const [flash, setFlash] = useState<'accent' | 'beat' | null>(null)
@@ -111,14 +109,10 @@ export function MetronomeControl({ compact = false, metronome, scoreMeter, runAc
             </button>
           </div>
 
-          {runActive && (
-            <p className="mt-3 text-xs text-amber-700">Stop the auto-scroll run to change the tempo or time signature.</p>
-          )}
           <div className="mt-3">
             <TempoField
               bpm={settings.bpm}
               onChange={(bpm) => updateSettings({ bpm })}
-              disabled={runActive}
               scoreTempo={scoreBpm === null ? null : { bpm: scoreBpm, onPercent: applyScorePercent }}
             />
           </div>
@@ -127,7 +121,6 @@ export function MetronomeControl({ compact = false, metronome, scoreMeter, runAc
             Time signature
             <select
               value={settings.meter}
-              disabled={runActive}
               onChange={(e) => updateSettings({ meter: e.target.value as MeterChoice })}
               className="rounded-md border border-gray-300 bg-white px-2 py-1"
             >

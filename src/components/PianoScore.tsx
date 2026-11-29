@@ -1,8 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { Fraction, OpenSheetMusicDisplay, PointF2D } from 'opensheetmusicdisplay'
+import { OpenSheetMusicDisplay, PointF2D } from 'opensheetmusicdisplay'
 import type { Note } from 'opensheetmusicdisplay'
-import { playheadX, type MeasureSpan } from '../engine/playhead'
-import type { NaturalMeasure } from '../engine/timelineLayout'
 import {
   advanceCursorSilently,
   noteToMidi,
@@ -12,22 +10,10 @@ import {
   withUncroppedCursor,
 } from '../engine/ScoreParser'
 import type { HandMode } from '../types/practice'
-import { measureNaturalLayout, renderTimeline, timelineDownbeats, timelineLayoutFor, type TimelineOsmdLayout } from './timelineOsmd'
 
 const CORRECT_COLOR = '#22c55e'
 const NEUTRAL_COLOR = '#eab308'
 const DEFAULT_COLOR = '#000000'
-
-/** How the tempo mode marks a settled event on the sheet. */
-export type TempoMark = 'onTime' | 'offBeat' | 'missed'
-const TEMPO_MARK_COLORS: Record<TempoMark, string> = {
-  onTime: CORRECT_COLOR,
-  offBeat: '#f97316',
-  missed: '#ef4444',
-}
-// Whole notes are turned back into an OSMD Fraction on this grid, fine enough
-// for any tuplet a score writes.
-const TIMESTAMP_TICKS = 3840
 
 // OSMD's graphical model is laid out in its own abstract units, rendered at
 // 10px per unit before the zoom multiplier. Needed to turn a pointer position
@@ -42,7 +28,7 @@ const OSMD_PIXELS_PER_UNIT = 10
 // never let drift to the right edge) so upcoming measures are always
 // visible to anticipate, per the user's explicit ask.
 const SCROLL_MODE_TARGET_VISIBLE_MEASURES = 4.5
-export const SCROLL_MODE_LOOKAHEAD_FRACTION = 0.3
+const SCROLL_MODE_LOOKAHEAD_FRACTION = 0.3
 // OSMD caps a single horizontal staffline's total width at EngravingRules.
 // SheetMaximumWidth (default 32767, a leftover Canvas-backend limit -- SVG has
 // none) and silently squishes measures toward zero width past it instead of
@@ -50,11 +36,6 @@ export const SCROLL_MODE_LOOKAHEAD_FRACTION = 0.3
 // more total width than that once spread across 200+ measures, so this must
 // be raised before load() (same load-order constraint as RenderSingleHorizontalStaffline).
 const SCROLL_MODE_SHEET_MAXIMUM_WIDTH = 300000
-// Auto-scroll's timeline layout picks its own zoom: enough of a typical
-// measure ahead of the line to read on, never larger than the ordinary
-// scroll zoom, and never below a share of it, so the notes stay readable.
-const TIMELINE_MEASURES_AHEAD = 2.5
-const TIMELINE_MIN_ZOOM_RATIO = 0.6
 
 export interface PianoScoreHandle {
   next: () => void
@@ -75,22 +56,6 @@ export interface PianoScoreHandle {
   // it is already the one drawn. Without `bounds` the current crop is kept
   // and the target is assumed to be inside it.
   goToEventIndex: (targetIndex: number, bounds?: MeasureBounds | null) => void
-  // Tempo mode only. Moves the cursor forward to an event without painting the
-  // events it leaves (their result is painted by markEvent once known) and
-  // without placing the cursor image, which the tempo mode does not show.
-  stepTo: (targetIndex: number) => void
-  // Tempo mode only. Paints an event by its timing result; an event the
-  // cursor has not reached yet keeps the mark until it does.
-  markEvent: (index: number, mark: TempoMark) => void
-  // Tempo mode only (scroll layout). Scrolls so a position in the piece, in
-  // whole notes, stands at the look-ahead point, where the fixed line is
-  // drawn. With the timeline layout on, distance is time, so the score moves
-  // at one constant speed and every note crosses the line when it is due.
-  // A position before the drawn range (the count-in) carries on at that speed.
-  followTime: (wholeNotes: number) => void
-  // Scroll layout only. Lays the score out in proportion to time (see
-  // engine/timelineLayout.ts), or back to ordinary engraving. One render.
-  setTimeline: (enabled: boolean) => void
   // Restricts rendering to [startMeasure, endMeasure] (1-based, inclusive,
   // matching ExpectedEvent.measureNumber) -- training mode's "each section is
   // its own isolated score" (no leftover notes from the previous section
@@ -166,6 +131,7 @@ function tryColorNoteFast(osmd: OpenSheetMusicDisplay, note: Note, color: string
 //  - height: the single staffline should fill the container's height rather
 //    than leaving blank space below it, and never exceed it.
 const SCROLL_MODE_SAMPLE_MEASURES = 8
+
 // A resize refits the zoom only past this relative change (a redraw costs
 // up to a second on a phone), and waits for the resize to settle first.
 const SCROLL_REFIT_MIN_CHANGE = 0.03
@@ -224,19 +190,6 @@ function applyStableVerticalOffset(container: HTMLElement, stableHeight: number 
   svg.style.marginTop = `${Math.max(0, (container.clientHeight - stableHeight) / 2)}px`
 }
 
-// The timeline layout scrolls the first note in from the right during the
-// count-in and the last one out past the line, so the staffline gets a
-// screen of blank room on either side.
-function applyTimelineMargins(container: HTMLElement, enabled: boolean): void {
-  const svg = container.querySelector('svg')
-  if (!svg) {
-    return
-  }
-  const margin = enabled ? `${container.clientWidth}px` : ''
-  svg.style.marginLeft = margin
-  svg.style.marginRight = margin
-}
-
 // Page mode keeps the browser's own scrollIntoView (vertical, "nearest" is
 // enough there). Scroll mode drives the container's horizontal scroll
 // directly instead of relying on OSMD's own cursor-follow behavior, both to
@@ -255,10 +208,7 @@ function scrollCursorIntoView(osmd: OpenSheetMusicDisplay, container: HTMLElemen
   // sending the container to the wrong place (seen jumping the cursor off
   // the visible area entirely on long jumps). style.left is the same
   // content-space X the transition animates towards, set synchronously.
-  // The cursor is placed against the sheet, not the SVG's own margin (the
-  // timeline layout's blank lead-in).
-  const svgMargin = parseFloat(container.querySelector('svg')?.style.marginLeft ?? '') || 0
-  const cursorX = parseFloat(cursorElement.style.left) + svgMargin
+  const cursorX = parseFloat(cursorElement.style.left)
   if (!Number.isFinite(cursorX)) {
     return
   }
@@ -315,8 +265,6 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
   const stableScrollHeightRef = useRef<number | null>(null)
   // What the scroll zoom was fitted from, to fit it again on a resize.
   const scrollFitRef = useRef<ScrollFit | null>(null)
-  // The timeline layout's own zoom (see TIMELINE_MEASURES_AHEAD), while it is on.
-  const timelineZoomRef = useRef<number | null>(null)
   // osmdRef.current becomes non-null synchronously on construction, well
   // before osmd.load() actually resolves -- calling into OSMD methods that
   // assume a loaded sheet (render(), updateGraphic(), the cursor) in that
@@ -331,58 +279,6 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
   // render, and both restarting a section and restarting a loop ask for the
   // very crop they are already in.
   const cropRef = useRef<MeasureBounds | null>(null)
-  // The event index the cursor stands on, and the notes of every event it has
-  // stood on since the last jump, so the tempo mode can paint an event after
-  // the cursor has moved past it (a late note settles it there). Marks for
-  // an event not reached yet wait in pendingMarksRef.
-  const cursorIndexRef = useRef(0)
-  const eventNotesRef = useRef<Map<number, Note[]>>(new Map())
-  const pendingMarksRef = useRef<Map<number, string>>(new Map())
-  // What following the time needs from the layout, read once per layout
-  // rather than every frame: the measures' spans and each downbeat's x. `key`
-  // names the layout it was read from (zoom, sheet width), so any re-render
-  // -- a crop, a zoom, a window resize -- rebuilds it.
-  const timeLayoutRef = useRef<{
-    key: string
-    measures: MeasureSpan[]
-    downbeatX: Map<number, number | null>
-  } | null>(null)
-  // The ordinary layout's onset positions, read once after the first render
-  // of the whole piece (scroll layout only), which is what the timeline
-  // layout is computed from; and the timeline layout while it is on.
-  const naturalLayoutRef = useRef<Map<number, NaturalMeasure> | null>(null)
-  const timelineRef = useRef<TimelineOsmdLayout | null>(null)
-  // The zoom and whole-piece height every re-render of the scroll layout uses.
-  const scrollZoom = () => (timelineRef.current ? timelineZoomRef.current : null) ?? stableScrollZoomRef.current
-  const scrollHeight = () => {
-    const height = stableScrollHeightRef.current
-    const zoom = scrollZoom()
-    const stable = stableScrollZoomRef.current
-    return height !== null && zoom !== null && stable ? (height * zoom) / stable : height
-  }
-
-  // Records the notes under the cursor as event `index`, and paints them:
-  // a mark waiting for them, else the "to play" yellow.
-  const landOnEvent = (osmd: OpenSheetMusicDisplay, index: number) => {
-    cursorIndexRef.current = index
-    const notes = requiredNotesUnderCursor(osmd, handModeRef.current)
-    eventNotesRef.current.set(index, notes)
-    const color = pendingMarksRef.current.get(index) ?? NEUTRAL_COLOR
-    pendingMarksRef.current.delete(index)
-    colorNotes(
-      osmd,
-      notes.map((note) => [note, color]),
-    )
-  }
-
-  // Advances past rest-only and tie-only positions, the same filter as
-  // extractExpectedEvents, so the count stays in step with the event list.
-  const advanceToNextEvent = (osmd: OpenSheetMusicDisplay) => {
-    advanceCursorSilently(osmd)
-    while (!osmd.cursor.Iterator.EndReached && requiredNotesUnderCursor(osmd, handModeRef.current).length === 0) {
-      advanceCursorSilently(osmd)
-    }
-  }
 
   // Colors every given note via the fast path, remembering each choice so it
   // survives a future full render() (see reapplyColors).
@@ -426,9 +322,6 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
     // A remount (e.g. toggling layoutMode) leaves the previous instance's SVG
     // behind otherwise -- OSMD doesn't clear a container it didn't create itself.
     containerRef.current.replaceChildren()
-    timeLayoutRef.current = null
-    naturalLayoutRef.current = null
-    timelineRef.current = null
     const osmd = new OpenSheetMusicDisplay(containerRef.current, {
       autoResize: true,
       backend: 'svg',
@@ -453,9 +346,6 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
     osmdRef.current = osmd
     noteColorsRef.current = new Map()
     cropRef.current = null
-    cursorIndexRef.current = 0
-    eventNotesRef.current = new Map()
-    pendingMarksRef.current = new Map()
     stableScrollZoomRef.current = null
     stableScrollHeightRef.current = null
     scrollFitRef.current = null
@@ -502,10 +392,6 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
           const svg = containerRef.current.querySelector('svg')
           stableScrollHeightRef.current = svg ? parseFloat(svg.getAttribute('height') ?? '0') : null
           applyStableVerticalOffset(containerRef.current, stableScrollHeightRef.current)
-          // Cheap (it reads positions VexFlow already computed), and only
-          // possible now: this is the one render of the whole piece in its
-          // ordinary layout that every later crop or timeline starts from.
-          naturalLayoutRef.current = measureNaturalLayout(osmd)
         }
         osmd.cursor.show()
         // We highlight the current note(s) directly via colorNotes() instead --
@@ -532,91 +418,6 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, layoutMode])
 
-  const followTimeImpl = (wholeNotes: number) => {
-    const osmd = osmdRef.current
-    const container = containerRef.current
-    const svg = container?.querySelector('svg')
-    const sheet = osmd?.Sheet
-    if (!osmd || !hasLoadedRef.current || !container || !svg || !sheet) {
-      return
-    }
-    const unit = OSMD_PIXELS_PER_UNIT * osmd.Zoom
-    const rules = osmd.EngravingRules
-    const key = `${osmd.Zoom}|${svg.getAttribute('width')}|${rules.MinMeasureToDrawIndex}|${rules.MaxMeasureToDrawIndex}`
-    let layout = timeLayoutRef.current
-    if (!layout || layout.key !== key) {
-      layout = {
-        key,
-        measures: sheet.SourceMeasures.map((measure) => ({
-          start: measure.AbsoluteTimestamp.RealValue,
-          end: measure.AbsoluteTimestamp.RealValue + measure.Duration.RealValue,
-        })),
-        downbeatX: new Map(),
-      }
-      const timeline = timelineRef.current
-      if (timeline) {
-        // Exact by construction: every downbeat a measure's duration
-        // after the previous one, the one after the last included.
-        const downbeats = timelineDownbeats(osmd, timeline)
-        for (const [index, x] of downbeats) {
-          layout.downbeatX.set(index, x)
-          const measure = layout.measures[index]
-          if (!downbeats.has(index + 1) && measure) {
-            const speed = timeline.pixelsPerWholeBySource.get(index) ?? timeline.basePixelsPerWhole
-            layout.downbeatX.set(index + 1, x + ((measure.end - measure.start) * speed) / OSMD_PIXELS_PER_UNIT)
-          }
-        }
-      }
-      timeLayoutRef.current = layout
-    }
-    const { measures, downbeatX } = layout
-    const xAtMeasureStart = (index: number): number | null => {
-      if (!downbeatX.has(index)) {
-        const at = index < measures.length ? measures[index].start : measures[measures.length - 1]?.end
-        let x: number | null = null
-        if (at !== undefined) {
-          const timestamp = new Fraction(Math.round(at * TIMESTAMP_TICKS), TIMESTAMP_TICKS)
-          const [xUnits] = osmd.GraphicSheet.calculateXPositionFromTimestamp(timestamp)
-          x = Number.isFinite(xUnits) && xUnits > 0 ? xUnits : null
-        }
-        downbeatX.set(index, x)
-      }
-      return downbeatX.get(index) ?? null
-    }
-    let xUnits = playheadX(measures, wholeNotes, xAtMeasureStart)
-    const timeline = timelineRef.current
-    if (xUnits === null && timeline) {
-      // Before the drawn range (the count-in of a run starting at the
-      // first drawn measure): the same constant speed, back from it.
-      const first = Math.max(0, rules.MinMeasureToDrawIndex)
-      const firstX = xAtMeasureStart(first)
-      if (firstX !== null && measures[first]) {
-        xUnits = firstX + ((wholeNotes - measures[first].start) * timeline.basePixelsPerWhole) / OSMD_PIXELS_PER_UNIT
-      }
-    }
-    if (xUnits === null) {
-      return
-    }
-    // The SVG's offset inside the scrolled content (padding), plus the time's x on it.
-    const svgLeft = svg.getBoundingClientRect().left - container.getBoundingClientRect().left + container.scrollLeft
-    const left = svgLeft + xUnits * unit
-    container.scrollLeft = Math.max(0, left - container.clientWidth * SCROLL_MODE_LOOKAHEAD_FRACTION)
-  }
-
-  // Brings the cursor's position into view. With the timeline layout that is
-  // its time put on the fixed line, exactly where a run would show it.
-  const scrollToCursor = (osmd: OpenSheetMusicDisplay) => {
-    const container = containerRef.current
-    if (!container) {
-      return
-    }
-    if (timelineRef.current) {
-      followTimeImpl(osmd.cursor.Iterator.CurrentSourceTimestamp.RealValue)
-      return
-    }
-    scrollCursorIntoView(osmd, container, layoutModeRef.current)
-  }
-
   // The scroll layout is fitted to the container once at load. When the
   // container changes size (the virtual keyboard shown or hidden, a rotation)
   // the staff is centred again and, if the fitted zoom moved, redrawn at it,
@@ -631,24 +432,19 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
     }
     const next = fittedZoom(fit, container)
     if (Math.abs(next - stable) / stable > SCROLL_REFIT_MIN_CHANGE) {
-      const ratio = next / stable
       stableScrollZoomRef.current = next
       stableScrollHeightRef.current = fit.heightAtZoom1 * next
-      if (timelineZoomRef.current !== null) {
-        timelineZoomRef.current *= ratio
-      }
-      osmd.Zoom = scrollZoom() ?? next
+      osmd.Zoom = next
       const savedIterator = osmd.cursor.iterator
       osmd.render()
       if (savedIterator) {
         osmd.cursor.iterator = savedIterator
       }
-      applyTimelineMargins(container, timelineRef.current !== null)
       osmd.cursor.show()
       reapplyColors(osmd)
     }
-    applyStableVerticalOffset(container, scrollHeight())
-    scrollToCursor(osmd)
+    applyStableVerticalOffset(container, stableScrollHeightRef.current)
+    scrollCursorIntoView(osmd, container, layoutModeRef.current)
   }
   const refitScrollRef = useRef(refitScroll)
   refitScrollRef.current = refitScroll
@@ -694,9 +490,8 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
     cropRef.current = bounds
     // Reuse the whole-piece zoom computed once at load, rather than
     // re-fitting to just this (cropped) section -- see stableScrollZoomRef.
-    const zoom = scrollZoom()
-    if (layoutModeRef.current === 'scroll' && zoom !== null) {
-      osmd.Zoom = zoom
+    if (layoutModeRef.current === 'scroll' && stableScrollZoomRef.current !== null) {
+      osmd.Zoom = stableScrollZoomRef.current
     }
     // updateGraphic() re-inits the cursor, and OSMD's Cursor.init() resets
     // its iterator to the start of the drawn range (it also rewrites
@@ -721,8 +516,7 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
       osmd.cursor.iterator = savedIterator
     }
     if (layoutModeRef.current === 'scroll' && containerRef.current) {
-      applyStableVerticalOffset(containerRef.current, scrollHeight())
-      applyTimelineMargins(containerRef.current, timelineRef.current !== null)
+      applyStableVerticalOffset(containerRef.current, stableScrollHeightRef.current)
     }
     osmd.cursor.show()
     osmd.cursor.cursorElement.style.opacity = '0'
@@ -731,7 +525,9 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
     // container's scrollLeft from before this call is now meaningless
     // (same pixel offset, different content underneath), so the cursor
     // has to be re-positioned into view under the new scale.
-    scrollToCursor(osmd)
+    if (containerRef.current) {
+      scrollCursorIntoView(osmd, containerRef.current, layoutModeRef.current)
+    }
   }
 
   useImperativeHandle(
@@ -749,16 +545,24 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
           osmd,
           requiredNotesUnderCursor(osmd, handModeRef.current).map((note) => [note, CORRECT_COLOR]),
         )
+        advanceCursorSilently(osmd)
         // Skip rest-only and tie-continuation-only positions -- extractExpectedEvents
         // does the same, so the cursor must land on the same positions it counted as
         // real events, or the cursor and the WaitEngine's event index fall out of sync.
-        advanceToNextEvent(osmd)
+        while (!osmd.cursor.Iterator.EndReached && requiredNotesUnderCursor(osmd, handModeRef.current).length === 0) {
+          advanceCursorSilently(osmd)
+        }
         // Moved silently above, so the cursor element is placed once, here --
         // scrollCursorIntoView below reads its position.
         osmd.cursor.update()
         // The new position hasn't been attempted yet -- neutral, not alarming.
-        landOnEvent(osmd, cursorIndexRef.current + 1)
-        scrollToCursor(osmd)
+        colorNotes(
+          osmd,
+          requiredNotesUnderCursor(osmd, handModeRef.current).map((note) => [note, NEUTRAL_COLOR]),
+        )
+        if (containerRef.current) {
+          scrollCursorIntoView(osmd, containerRef.current, layoutModeRef.current)
+        }
       },
       reset: () => osmdRef.current?.cursor.reset(),
       syncNotes: (heldPitches: number[]) => {
@@ -835,8 +639,6 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
           DEFAULT_COLOR,
         ])
         colorNotes(osmd, clearAssignments)
-        eventNotesRef.current = new Map()
-        pendingMarksRef.current = new Map()
 
         const walk = () => {
           // Silent walk: whatever places the cursor element afterwards
@@ -859,85 +661,19 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
         } else {
           withUncroppedCursor(osmd, walk)
         }
-        landOnEvent(osmd, targetIndex)
+        colorNotes(
+          osmd,
+          requiredNotesUnderCursor(osmd, handModeRef.current).map((note) => [note, NEUTRAL_COLOR]),
+        )
         if (bounds !== undefined && !sameCrop(cropRef.current, bounds)) {
           // Colors the notes and places the cursor itself, once the new crop is drawn.
           applyCrop(osmd, bounds)
           return
         }
         osmd.cursor.show()
-        scrollToCursor(osmd)
-      },
-      stepTo: (targetIndex: number) => {
-        const osmd = osmdRef.current
-        if (!osmd || !hasLoadedRef.current) {
-          return
+        if (containerRef.current) {
+          scrollCursorIntoView(osmd, containerRef.current, layoutModeRef.current)
         }
-        while (cursorIndexRef.current < targetIndex && !osmd.cursor.Iterator.EndReached) {
-          advanceToNextEvent(osmd)
-          if (osmd.cursor.Iterator.EndReached) {
-            break
-          }
-          landOnEvent(osmd, cursorIndexRef.current + 1)
-        }
-      },
-      markEvent: (index: number, mark: TempoMark) => {
-        const osmd = osmdRef.current
-        if (!osmd || !hasLoadedRef.current) {
-          return
-        }
-        const color = TEMPO_MARK_COLORS[mark]
-        const notes = eventNotesRef.current.get(index)
-        if (notes) {
-          colorNotes(
-            osmd,
-            notes.map((note) => [note, color]),
-          )
-        } else if (index > cursorIndexRef.current) {
-          pendingMarksRef.current.set(index, color)
-        }
-      },
-      followTime: (wholeNotes: number) => followTimeImpl(wholeNotes),
-      setTimeline: (enabled: boolean) => {
-        const osmd = osmdRef.current
-        const container = containerRef.current
-        if (!osmd || !hasLoadedRef.current || !container || layoutModeRef.current !== 'scroll') {
-          return
-        }
-        if (enabled === (timelineRef.current !== null)) {
-          return
-        }
-        const natural = naturalLayoutRef.current
-        const planned = enabled && natural ? timelineLayoutFor(natural) : null
-        const stableZoom = stableScrollZoomRef.current
-        timelineZoomRef.current = null
-        if (planned && natural && stableZoom !== null) {
-          // A typical measure's width at zoom 1, from the planned speeds.
-          const widths = [...natural.entries()]
-            .map(([index, measure]) => measure.duration * (planned.pixelsPerWholeBySource.get(index) ?? planned.basePixelsPerWhole))
-            .sort((a, b) => a - b)
-          const typical = widths[Math.floor(widths.length / 2)]
-          const ahead = container.clientWidth * (1 - SCROLL_MODE_LOOKAHEAD_FRACTION)
-          const fitted = typical > 0 ? ahead / (TIMELINE_MEASURES_AHEAD * typical) : stableZoom
-          timelineZoomRef.current = Math.min(stableZoom, Math.max(stableZoom * TIMELINE_MIN_ZOOM_RATIO, fitted))
-        }
-        const zoom = timelineZoomRef.current ?? stableZoom
-        if (zoom !== null) {
-          osmd.Zoom = zoom
-        }
-        const savedIterator = osmd.cursor.iterator
-        const layout = renderTimeline(osmd, natural, planned, () => osmd.render())
-        if (savedIterator) {
-          osmd.cursor.iterator = savedIterator
-        }
-        timelineRef.current = layout
-        timeLayoutRef.current = null
-        applyStableVerticalOffset(container, scrollHeight())
-        applyTimelineMargins(container, layout !== null)
-        osmd.cursor.show()
-        osmd.cursor.cursorElement.style.opacity = '0'
-        reapplyColors(osmd)
-        scrollToCursor(osmd)
       },
       setZoom: (value: number) => {
         const osmd = osmdRef.current
@@ -946,9 +682,6 @@ export const PianoScore = forwardRef<PianoScoreHandle, PianoScoreProps>(function
         }
         osmd.Zoom = value
         osmd.render()
-        if (containerRef.current) {
-          applyTimelineMargins(containerRef.current, timelineRef.current !== null)
-        }
         osmd.cursor.show()
         reapplyColors(osmd)
       },
